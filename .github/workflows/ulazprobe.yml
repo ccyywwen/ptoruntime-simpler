@@ -1,0 +1,9 @@
+name: ulazprobe
+on:
+  push:
+    branches: [ulaz20261216031925]
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo ulazprobe-ok
